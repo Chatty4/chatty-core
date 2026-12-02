@@ -11,7 +11,7 @@ Contracts live in `../chatty-infra/docs`, not in this repo:
 - `api-core.md`: public endpoints, error body, pagination
 - `api-internal.md`: `/internal` endpoints and `X-Service-Token` auth
 - `core-events.md` and `events.md`: Redis events we publish
-- `decisions.md`: agreements with chatty-chat (D-01 ... D-11)
+- `decisions.md`: agreements with chatty-chat (D-01 ... D-20)
 
 Implement exactly what the contract says. If an API, event or decision has to change, update the doc in a
 chatty-infra PR first and link it from the chatty-core PR.
@@ -19,7 +19,7 @@ chatty-infra PR first and link it from the chatty-core PR.
 ## Commands
 
 ```bash
-docker compose -f ../chatty-infra/docker-compose.yml up -d    # Postgres, Redis, MinIO, Kafka
+docker compose -f ../chatty-infra/docker-compose.yml up -d core-db redis minio   # the infra
 uvicorn config.asgi:application --reload                      # run (ASGI, not runserver)
 pytest                                                        # tests
 ruff check . && ruff format --check .                         # lint and format check
@@ -42,7 +42,7 @@ shared/                 code used by more than one app, no business rules
   http.py               client_ip(): real client IP behind Nginx
   redis.py              Redis client and rate-limit helpers
   pagination.py         cursor pagination from api-core.md
-  events.py             (planned, CHAT-172) Redis publisher for core.events (D-06, D-08)
+  events.py             publish(): one event on the Redis channel core.events, after commit (D-06, D-08)
   storage.py            MinIO clients, presigned PUT and GET URLs, object reads, copies and
                         deletes (D-14, D-16). Blocking calls: wrap in sync_to_async
 authn/                  refresh token model, RS256 JWT issuance, rotation and revocation
@@ -68,7 +68,8 @@ authn/                  refresh token model, RS256 JWT issuance, rotation and re
   management/commands/  manage.py commands (authn: purge_refresh_tokens, files: clean_up_files)
   internal/             /internal endpoints for chatty-chat, mounted in config/urls.py under
                         "internal/" (users: GET /internal/users/{user_id}/memberships,
-                        channels: GET /internal/channels/{channel_id})
+                        channels: GET /internal/channels/{channel_id}, files: POST
+                        /internal/files/attach, /detach and /copy)
     views.py            InternalAPIView subclasses (X-Service-Token, no user)
     serializers.py
     urls.py
@@ -167,7 +168,7 @@ Async by default, with explicit sync islands.
   use `settings.AUTH_USER_MODEL` in models and `get_user_model()` elsewhere.
 - Users are never deleted: deletes cascade through every membership. Deactivate them with
   `UserService.deactivate` (the admin `deactivate` action), which also revokes their tokens and invites,
-  hands off their teams and, once CHAT-172 lands, publishes `user.deactivated`. Never set
+  hands off their teams and publishes `user.deactivated`. Never set
   `is_active = False` directly.
 - Teams are soft-deleted (`deleted_at`). Team queries filter `deleted_at__isnull=True`.
 - Errors always use the contract body: `{"error": {"code", "message", "fields"?}}`. Codes come from
@@ -178,7 +179,7 @@ Async by default, with explicit sync islands.
 - New environment variables are added to `.env.example` in the same commit.
 - Local URLs use `127.0.0.1`, never `localhost`. Docker publishes the infra ports on IPv4 only, and Windows
   tries `localhost` as IPv6 (`::1`) first, so every connection stalls until it falls back (with the DB pool
-  this ends in `PoolTimeout`). Applies to `DATABASE_URL` and future Redis, MinIO and Kafka URLs.
+  this ends in `PoolTimeout`). Applies to `DATABASE_URL`, `REDIS_URL` and the MinIO URLs.
 - Type hints on all function signatures. Double quotes, line length 100 (ruff).
 - Names: services are verbs (`create_invite`, `join_channel`), repositories describe the query
   (`get_channel_by_id`, `list_team_members`).
@@ -208,6 +209,7 @@ Async by default, with explicit sync islands.
 ## Workflow
 
 - One Jira ticket per branch and PR. Branch: `CHAT-<n>/<short-name>`. Commit messages start with `CHAT-<n>:`.
+  Work without a ticket (docs, cleanups) uses `chore/<short-name>` and `chore:` commit messages.
 - Use the PR template from the `.github` repo. Before pushing: `ruff check .`, `ruff format --check .`, `pytest`.
 - One `requirements.txt` with every package pinned (`pip freeze`), dev tools included.
 - Never edit a migration that is already on `main`; add a new one.

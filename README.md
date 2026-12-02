@@ -11,9 +11,9 @@ Contracts live in `chatty-infra/docs`: `api-core.md` (public), `api-internal.md`
 
 Run from `chatty-core` in PowerShell:
 
-1. Start the infra:
+1. Start the infra (only these: the compose file's `core` service would take port 8000):
    ```bash
-   docker compose -f ../chatty-infra/docker-compose.yml up -d
+   docker compose -f ../chatty-infra/docker-compose.yml up -d core-db redis minio
    ```
 2. Install:
    ```bash
