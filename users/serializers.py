@@ -65,7 +65,7 @@ class TokenRequest(serializers.Serializer):
 class UpdateMeRequest(serializers.Serializer):
     display_name = serializers.CharField(max_length=60)
     timezone = serializers.CharField()
-    # shortcut: any UUID is accepted until files app exists
+    # shape only: UserService checks that it is a ready avatar of mine
     avatar_file_id = serializers.UUIDField(allow_null=True)
 
     def validate_timezone(self, value: str) -> str:
