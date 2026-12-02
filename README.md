@@ -4,15 +4,16 @@ Django service for Chatty: users, auth, teams, invites, channels and DMs, and fi
 download, delete).
 Python 3.14 · Django 6.1 · DRF (async) · Postgres 17 · Redis · MinIO · uvicorn.
 
-Contracts live in `chatty-infra/docs`: `api-core.md` (public), `api-internal.md` (`/internal`).
+Contracts live in `chatty-infra/docs`: `api-core.md` (public), `api-internal.md` (`/internal`),
+`core-events.md` (the events it publishes) and `decisions.md` (D-01 to D-20).
 
 ## Quick start (about 10 min)
 
 Run from `chatty-core` in PowerShell:
 
-1. Start the infra:
+1. Start the infra (only these: the compose file's `core` service would take port 8000):
    ```bash
-   docker compose -f ../chatty-infra/docker-compose.yml up -d
+   docker compose -f ../chatty-infra/docker-compose.yml up -d core-db redis minio
    ```
 2. Install:
    ```bash
@@ -64,8 +65,8 @@ Exact requests, responses and errors: `chatty-infra/docs/api-core.md`.
 | `POST teams` / `GET teams` | Create a team (I become owner, `general` is created) / list my teams |
 | `GET` / `PUT` / `DELETE teams/{team_id}` | View, rename (owner/admin) or delete (owner only) a team |
 | `GET teams/{team_id}/members` | Team directory, searchable and paginated; `user_ids` to look up people |
-| `PUT` / `DELETE teams/{team_id}/members/{user_id}` | Change someone's role / remove them (owner/admin) |
-| `POST teams/{team_id}/leave` | Leave a team (the last owner can't) |
+| `PUT` / `DELETE teams/{team_id}/members/{user_id}` | Change someone's role / remove them (owner/admin; only an owner can make, change or remove an owner) |
+| `POST teams/{team_id}/leave` | Leave a team and all its channels (the last active owner can't) |
 | `POST` / `GET teams/{team_id}/invites` | Create an invite link / list them |
 | `DELETE invites/{invite_id}` | Revoke an invite link |
 | `GET invites/{invite_code}` | No token: the invite page, which team (with a signed icon URL) and whether the link still works (30 per minute per IP) |
@@ -102,6 +103,22 @@ Uploads go straight from the browser to MinIO in 3 steps: `POST files` → `PUT`
 
 `PUT me` and `PUT teams/{team_id}` take only a `ready` avatar of mine or a `ready` icon of that team.
 
+**Internal API, for chatty-chat** (`/internal`, `X-Service-Token`, never mounted under `/api/core/v1`;
+Nginx doesn't expose it)
+
+| Endpoint | What it does |
+|---|---|
+| `GET internal/users/{user_id}/memberships` | A user's teams (role, public channel IDs) and channels (role, settings), and `is_active` (D-07) |
+| `GET internal/channels/{channel_id}` | One channel with all its members, also of a deleted team |
+| `POST internal/files/attach` | Mark all the files of a message attached, or none (D-03) |
+| `POST internal/files/detach` | Mark the files of a deleted or unsaved message deleted (D-03) |
+| `POST internal/files/copy` | Copy a forwarded message's files into new attached files of the person forwarding it (D-20) |
+
+**Events.** After each change commits, chatty-core publishes one event on the Redis channel
+`core.events` (`shared/events.py`): `membership.changed`, `team.member.changed`, `channel.updated`,
+`team.deleted` and `user.deactivated`. chatty-chat uses them to clear its cache and update open WebSockets.
+If Redis is down the event is logged and lost; chatty-chat's cache expires within 5 minutes.
+
 ## Daily commands
 
 | Task | Command |
@@ -113,10 +130,11 @@ Uploads go straight from the browser to MinIO in 3 steps: `POST files` → `PUT`
 | Deactivate a user | `/admin/` → Users → tick them → action "Deactivate selected users". Delete is turned off |
 | New migration | `python manage.py makemigrations && python manage.py migrate` |
 | Purge old tokens | `python manage.py purge_refresh_tokens` (default: older than 30 days) |
-| Remove unused files | `python manage.py clean_up_files` (every hour in Docker) |
+| Remove unused files | `python manage.py clean_up_files` (every hour in Docker): unconfirmed uploads, attachments not sent within 24 h, unused avatars and icons, files of deleted teams (D-17) |
 | See the files in MinIO | Console at <http://127.0.0.1:9001>, logged in with `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from `chatty-infra/.env` |
 
-`purge_refresh_tokens` deletes refresh tokens that are expired **or** revoked and older than the cutoff.
+`purge_refresh_tokens` deletes refresh tokens that expired before the cutoff. Rotated tokens that haven't
+expired are kept on purpose: they are the proof of a later reuse.
 Flags: `--days N` (default 30, must be ≥ 1), `--dry-run` (count without deleting).
 
 ```bash
@@ -137,7 +155,8 @@ python manage.py purge_refresh_tokens --days 60
 | `429 rate_limited` while testing | `docker exec chatty-redis redis-cli --scan --pattern "login_fail:*"`, then `redis-cli DEL <key>` |
 | Can't reach the DB or Redis | Use `127.0.0.1` in `.env`, never `localhost` (IPv6 stall on Windows) |
 | `403 SignatureDoesNotMatch` from the upload URL | The PUT's `Content-Type` or size differs from `POST files`, or the URL expired: start again |
-| `NoSuchBucket` or MinIO `InvalidAccessKeyId` | Run `..\chatty-infra\setup.bat` again: it creates the bucket and copies `MINIO_SECRET_KEY` || Login takes ~1 s | Expected: password hashing is slow on purpose |
+| `NoSuchBucket` or MinIO `InvalidAccessKeyId` | Run `..\chatty-infra\setup.bat` again: it creates the bucket and copies `MINIO_SECRET_KEY` |
+| Login takes ~1 s | Expected: password hashing is slow on purpose |
 
 ## Rules
 

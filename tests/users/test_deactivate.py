@@ -59,7 +59,7 @@ async def test_admin_action_deactivates_selected_users(async_client):
 
 
 async def test_admin_form_cannot_change_is_active(async_client):
-    # deactivation must go through the action (and later its event), not the edit form
+    # deactivation must go through the action (and its event), not the edit form
     staff = await make_user("admin@example.com", is_staff=True)
     target = await make_user("ana@example.com")
     await async_client.aforce_login(staff)
@@ -99,7 +99,7 @@ async def test_deactivate_cleans_tokens_of_already_inactive_user():
 
     deactivated = await UserService.deactivate([user.id])
 
-    assert deactivated == []  # no new deactivation, so no future event
+    assert deactivated == []  # no new deactivation, so no user.deactivated event
     assert await live_tokens(user) == 0
 
 

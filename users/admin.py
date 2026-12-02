@@ -29,8 +29,8 @@ class UserAdmin(BaseUserAdmin):
     filter_horizontal = ()
     raw_id_fields = ["avatar"]  # a plain id box, not a dropdown of every file
 
-    # deactivation only through the action below, so the future
-    # user.deactivated event is never skipped
+    # deactivation only through the action below, so the user.deactivated event,
+    # token revocation and team hand-off are never skipped
 
     readonly_fields = ["is_active"]
     actions = ["deactivate"]
